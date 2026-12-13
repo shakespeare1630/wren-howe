@@ -265,6 +265,19 @@ REWRITE_FOCUS["grid"] = ("\n\nIn this rewrite, spend your effort on item 5: the 
                          "side or underside that is missing, flat or hollow, and keep every part recognizable and in its color "
                          "there. Keep the front views, pose and proportions as they are.")
 
+# round 1's focus (versions.py, step 1) in place of 'materials': pose, silhouette and proportions first, colors kept true to
+# the photo; the parts-first line is added when the photo's outline mask cannot be read (pipeline.Pipeline.round_focus)
+POSE_FOCUS = ("\n\nIn this rewrite, put most of your work into items 1 and 2: the pose, the silhouette and the proportions; also "
+              "build any large part the photo shows that the module still lacks. Meanwhile keep the color and material of every "
+              "part true to the photo: leave colors that already match exactly as they are, and fix any color, metal or "
+              "transparency that is clearly different from the photo.")
+PARTS_FIRST = ("\n\nStart with the parts: go through every separate part the photo shows (handles, bases, buttons, dials, control "
+               "panels, legs, bulbs, holes, mounts, straps, lids, wheels, text panels) and compare it with the close-ups and the "
+               "grid. Before any other change of shape, material or color, add each part the module is missing and move or "
+               "reshape each part that sits in the wrong place or has the wrong shape; keep the parts that are already right.")
+REWRITE_FOCUS["pose"] = POSE_FOCUS
+REWRITE_FOCUS["pose_parts"] = POSE_FOCUS + PARTS_FIRST
+
 CHECK_SYSTEM = "You inspect a finished 3D reconstruction just before it is judged. Reply with JSON only."
 CHECK_USER = """The first image is the target. The next four images are the finished model close up from the judge's cameras, in this order: 30 degrees left, 30 degrees right, from slightly below, from above.
 
