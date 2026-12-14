@@ -6,7 +6,7 @@ ACTIVE_PLAN = StagePlan(
         Draft(start='plain', model='gpt-6.2-sol', effort='high'),
     ),
     steps=(
-        Step(rewrites=(('gpt-6.2-sol', 'xhigh'),), focus=('pose', 'shape'), fallback=('gpt-6.2-sol', 'high'), info=('gate',)),
+        Step(rewrites=(('gpt-6.2-sol', 'xhigh'),), focus=('materials', 'shape'), fallback=('gpt-6.2-sol', 'high'), info=('gate',)),
         Step(rewrites=(('gpt-6-astra', 'high'),), focus=('materials', 'shape'), fallback=('gpt-6.2-sol', 'xhigh'), info=('gate',)),
         Step(rewrites=(('gpt-6.2-sol', 'xhigh'),), fallback=('gpt-6.2-sol', 'high'), info=('gate',)),
         Step(rewrites=(('gpt-6.2-sol', 'xhigh'),), fallback=('gpt-6.2-sol', 'high'), info=('gate',)),

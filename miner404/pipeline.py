@@ -1237,22 +1237,8 @@ class Pipeline:
         cap = self.astra_cap if model == ASTRA else EFFORT_MAX_OUTPUT.get(effort, GENERATE_MAX_OUTPUT)
         return Call(request_id, model, self.instructions, content, effort, cap)
 
-    def round_focus(self, focus: str) -> str:
-        """Focus 'pose' becomes 'pose_parts' (the parts-first line added) when the photo's outline mask cannot be read
-        (tilt.photo_mask(...).ok is False; an exception counts the same), read once per prompt; every other focus is
-        returned unchanged."""
-        if focus != "pose":
-            return focus
-        if getattr(self, "parts_first", None) is None:
-            try:
-                self.parts_first = not tilt.photo_mask(self.image).ok
-            except Exception:  # noqa: BLE001  a mask that cannot be read counts as not read
-                self.parts_first = True
-        return "pose_parts" if self.parts_first else focus
-
     def rewrite_call(self, request_id: int, model: str, effort: str, parent: Candidate, focus: str = "", extra: str = "",
                      patch_edit: bool = False) -> Call:
-        focus = self.round_focus(focus)
         views = [{"type": "input_image", "image_url": data_url(view), "detail": "high"} for view in parent.views]
         call = self.module_call(request_id, model, effort, [
             {"type": "input_text", "text": "Current module, in order: 30 degrees left, 30 degrees right, from slightly below, from above; then the second-stage grid."},
