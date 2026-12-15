@@ -90,6 +90,8 @@ GATE_LOW_MAX_OUTPUT = 4096  # a gate ask's output cap (its JSON reply stays far 
 SIZED_EXTRA = {"high": 8000, "xhigh": 20000, "max": 30000}
 PATCH_HELD = {"high": 9000, "xhigh": 26000, "max": 26000}
 LATE_STEPS = (16, 15, 14, 13, 12, 11, 10, 9, 8)  # rounds 17-9 (step indexes): to high, then dropped, latest first
+LATE_XHIGH_FROM = 8  # from round 9 on (step index 8) a round is planned at xhigh or left out: rounds 17-9 are dropped,
+# latest first, before any is lowered; round 12 stays planned (its patch call may carry the astra patch), at high if need be
 MID_STEPS = (7, 6, 5, 4)  # rounds 8-5: to xhigh, then to high, then dropped, each pass latest first
 EARLY_STEPS = (3, 2, 1)  # rounds 4-2: to xhigh, then to high, after every move above
 ASTRA_STEPS = (6, 4, 1)  # rounds 7, 5, 2: from gpt-6-astra to xhigh once rounds 17-9 are at high, before any drop
@@ -1000,7 +1002,9 @@ class Pipeline:
         each rewrite fits under SAFETY at its sized reserve with its gate asks, and under the limit itself (less
         HARD_ROOM) at its full output cap.
         run_steps calls this before every round with the original plan, so a step dropped before one round can still
-        run at a later round if the spend allows."""
+        run at a later round if the spend allows. From round 9 on (LATE_XHIGH_FROM) rounds 17-9 are dropped, latest
+        first, before any of them is lowered, and the current round is left out when it does not fit at xhigh or
+        would take the room of round 12's astra patch and its gate (patch_room); round 12 keeps its planned call."""
         rest = list(base[index:])
         chars = len(module.raw) * (1 + (MODULE_GROWTH - 1) * len(rest) / 9)
         size = chars / MODULE_CHARS_PER_TOKEN
@@ -1036,7 +1040,11 @@ class Pipeline:
             return True
 
         at = lambda steps: [k - index for k in steps if index <= k < index + len(rest)]  # step indexes -> rest positions
-        moves = ([("high", i) for i in at(LATE_STEPS)] + [("xhigh", i) for i in at(ASTRA_STEPS) if rest[i].rewrites[:1]
+        if index >= LATE_XHIGH_FROM:
+            moves = ([("drop", i) for i in at(LATE_STEPS) if i and i + index != P12_STEP]
+                     + [("high", i) for i in at((P12_STEP,))] + [("drop", i) for i in at((P12_STEP,)) if i])
+        else:
+            moves = ([("high", i) for i in at(LATE_STEPS)] + [("xhigh", i) for i in at(ASTRA_STEPS) if rest[i].rewrites[:1]
                   and rest[i].rewrites[0][0] == ASTRA] + [("drop", i) for i in at(LATE_STEPS) if i]
                  + [("xhigh", i) for i in at(MID_STEPS)] + [("high", i) for i in at(MID_STEPS)]
                  + [("drop", i) for i in at(MID_STEPS) if i]
@@ -1053,7 +1061,23 @@ class Pipeline:
                 rest[i] = replace(rest[i], rewrites=((SOL, "xhigh"),), fallback=(SOL, "high"))
             elif kind == "high" and now in ((SOL, "xhigh"), (SOL, "max")) or kind == "high" and now[0] == ASTRA:
                 rest[i] = replace(rest[i], rewrites=((SOL, "high"),), fallback=None)
+        if index >= LATE_XHIGH_FROM and index != P12_STEP and rest[0].rewrites and not fits():
+            rest[0] = replace(rest[0], rewrites=())  # this late round does not fit at xhigh: it is left out
+        if LATE_XHIGH_FROM <= index < P12_STEP and rest[0].rewrites and not self.patch_room(rest[0], module, text, size):
+            rest[0] = replace(rest[0], rewrites=())  # this late round would take round 12's astra patch its room: left out
         return rest
+
+    def patch_room(self, step: Step, module: Candidate, text: int, size: float) -> bool:
+        """Whether a late round `step` (its rewrite at the sized reserve and its gate asks) leaves the astra patch of round 12
+        and the two asks of its gate (priced by p12_estimate on the current module) within the limit less P12_ROOM."""
+        model, effort = step.rewrites[0]
+        cap = EFFORT_MAX_OUTPUT.get(effort, GENERATE_MAX_OUTPUT)
+        now = exact_case(model, text, 7, sized_output(model, effort, step.patch, size, cap)) + step.gate_views * SELECT_CALL_CREDITS
+        astra = self.rewrite_call(REWRITE_BASE * (P12_STEP + 1), ASTRA62, P12_EFFORT, module, "", "", True)
+        astra.max_output_tokens = P12_MAX_OUTPUT
+        asks = [self.ask_call(0, b"", b"", angle, P12_ASK_MAX_OUTPUT) for angle in GATE_ANGLES]
+        patch = self.p12_estimate(astra) + sum(map(self.p12_estimate, asks))
+        return self.budget.credits + now + patch <= CREDIT_LIMIT - P12_ROOM
 
     def draft_notes_each(self, pool: ThreadPoolExecutor, by: dict[str, Candidate], chosen: list[str], offset: int) -> dict[str, dict]:
         image = lambda b: {"type": "input_image", "image_url": data_url(b), "detail": "high"}
