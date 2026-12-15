@@ -20,10 +20,7 @@ pricing.json (credits_per_prompt); pipeline.py follows it.
   - the rewrite that removes a whole-object stretch from the chosen module is held at its full output cap and sent
     only when that fits under the limit itself; otherwise the shipped-module check falls back to the newest module
     without the stretch;
-  - SAFETY is 6% of the limit, and never less than 150,000 credits;
-  - from round 12 (step index LATE_FROM) to the end of the chain each pipeline budgets on its LateRules: SAFETY 3% of
-    the limit (never less than 90,000 credits), 1,500 input tokens per image, a 30,000-token held reserve for a Sol
-    rewrite at the 44,000 cap, and the held output caps of pipeline.py (each request carries the cap held for it).
+  - SAFETY is 6% of the limit, and never less than 150,000 credits.
 
 pricing.json must carry the round's limit: the replay rejects any prompt that goes over it.
 """
@@ -56,47 +53,19 @@ def call_credits(model: str, input_tokens: int, output_tokens: int) -> float:
 RESERVE_OUTPUT = {("gpt-6-astra", 22000): 18500, ("gpt-6.2-sol", 44000): 36000, ("gpt-6.2-sol", 32768): 24000,
                   ("gpt-6.2-sol", 8192): 2048}
 
-# Late rounds: from step index LATE_FROM (11 = round 12) on, each Pipeline budgets on its own LateRules (pipeline.py); its
-# Budget reads that SAFETY, and worst_case / exact_case / sized_output / estimate take the rules as a required keyword, so
-# several pipelines in one process never share this state. Off = the standard values exactly.
-LATE_FROM = 11  # step index (round 12)
-LATE_SAFETY = max(0.03, 90_000 / max(CREDIT_LIMIT, 90_000)) if LOW_BUDGET else SAFETY  # 3% (90k floor) below the full limit
-LATE_TOKENS_PER_IMAGE = 1500  # the budget's input estimate per image only (requests are unchanged)
-LATE_RESERVE_SOL44 = 30_000  # the held reserve of a Sol rewrite at the 44,000 cap (standard 36,000)
+
+def worst_case(model: str, text_chars: int, images: int, max_output_tokens: int) -> float:
+    input_tokens = int(text_chars / CHARS_PER_TOKEN) + images * TOKENS_PER_IMAGE
+    return call_credits(model, input_tokens, RESERVE_OUTPUT.get((model, max_output_tokens), max_output_tokens))
 
 
-class LateRules:
-    """One pipeline's budget rules. Off: SAFETY, TOKENS_PER_IMAGE and RESERVE_OUTPUT exactly."""
-
-    def __init__(self) -> None:
-        self.on = False
-        self.safety = SAFETY
-        self.tokens_per_image = TOKENS_PER_IMAGE
-        self.reserve = dict(RESERVE_OUTPUT)
-
-    def switch(self, on: bool) -> None:
-        self.on = bool(on)
-        self.safety = LATE_SAFETY if self.on else SAFETY
-        self.tokens_per_image = LATE_TOKENS_PER_IMAGE if self.on else TOKENS_PER_IMAGE
-        self.reserve = {**RESERVE_OUTPUT, ("gpt-6.2-sol", 44000): LATE_RESERVE_SOL44} if self.on else dict(RESERVE_OUTPUT)
-
-    def reserve_output(self, model: str, cap: int) -> int:
-        return self.reserve.get((model, cap), cap)
-
-
-def worst_case(model: str, text_chars: int, images: int, max_output_tokens: int, *, rules: LateRules) -> float:
-    input_tokens = int(text_chars / CHARS_PER_TOKEN) + images * rules.tokens_per_image
-    return call_credits(model, input_tokens, rules.reserve_output(model, max_output_tokens))
-
-
-def exact_case(model: str, text_chars: int, images: int, output_tokens: int, *, rules: LateRules) -> float:
+def exact_case(model: str, text_chars: int, images: int, output_tokens: int) -> float:
     """worst_case at exactly `output_tokens` output tokens (no RESERVE_OUTPUT lookup): a held reserve or a full cap."""
-    return call_credits(model, int(text_chars / CHARS_PER_TOKEN) + images * rules.tokens_per_image, output_tokens)
+    return call_credits(model, int(text_chars / CHARS_PER_TOKEN) + images * TOKENS_PER_IMAGE, output_tokens)
 
 
 class Budget:
-    def __init__(self, rules: LateRules) -> None:
-        self.rules = rules  # this pipeline's rules (SAFETY below)
+    def __init__(self) -> None:
         self._lock = threading.Lock()
         self.calls = 0
         self.credits = 0.0
@@ -107,7 +76,7 @@ class Budget:
         with self._lock:
             calls = self.calls + self._reserved_calls + len(estimates) + keep_calls
             credits = self.credits + self._reserved_credits + sum(estimates) + keep_credits
-            return calls <= CALL_LIMIT and credits <= CREDIT_LIMIT * (1 - self.rules.safety)
+            return calls <= CALL_LIMIT and credits <= CREDIT_LIMIT * (1 - SAFETY)
 
     def allows_hard(self, estimates: Sequence[float], keep_calls: int = 0) -> bool:
         """Whether calls costing `estimates` fit the per-prompt limits themselves (less HARD_ROOM), without SAFETY."""
@@ -119,7 +88,7 @@ class Budget:
     def reserve(self, estimate: float) -> bool:
         with self._lock:
             if (self.calls + self._reserved_calls + 1 > CALL_LIMIT
-                    or self.credits + self._reserved_credits + estimate > CREDIT_LIMIT * (1 - self.rules.safety)):
+                    or self.credits + self._reserved_credits + estimate > CREDIT_LIMIT * (1 - SAFETY)):
                 return False
             self._reserved_calls += 1
             self._reserved_credits += estimate
